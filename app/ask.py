@@ -25,7 +25,7 @@ def _show(sql: str) -> None:
     theme.label("SQL that was run")
     st.code(cleaned, language="sql")
     theme.label(f"Result ({len(df):,} rows)")
-    st.dataframe(theme.display(df), hide_index=True, use_container_width=True)
+    st.dataframe(theme.display(df), hide_index=True, width='stretch')
     if len(df) >= ROW_LIMIT:
         st.caption(f"Result truncated to {ROW_LIMIT:,} rows.")
 

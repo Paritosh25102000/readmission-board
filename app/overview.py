@@ -28,7 +28,7 @@ def render() -> None:
         round(median(err), 4) AS "Median ERR",
         count(*) FILTER (WHERE suppressed) AS "Suppressed (n)"
         FROM hrrp GROUP BY 1 ORDER BY 4 DESC""")
-    st.dataframe(theme.display(nat), hide_index=True, use_container_width=True)
+    st.dataframe(theme.display(nat), hide_index=True, width='stretch')
     st.divider()
 
     theme.label("State map")
@@ -50,11 +50,11 @@ def render() -> None:
     ))
     fig.update_geos(scope="usa", bgcolor="rgba(0,0,0,0)", showlakes=False, landcolor="#1c1b18", subunitcolor=theme.BG)
     theme.style(fig, 460)
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width='stretch')
     st.caption(f"{len(df)} states with at least {min_n} reporting hospitals shown. Hover for n. Territories without data are not drawn.")
 
     theme.label("State table")
     t = df[["state", "n_reporting", "n_err_above_1", "share_err_above_1", "median_err", "hospitals_in_state"]].rename(columns={
         "state": "State", "n_reporting": "Reporting (n)", "n_err_above_1": "ERR above 1.0 (n)",
         "share_err_above_1": "Share above 1.0", "median_err": "Median ERR", "hospitals_in_state": "Hospitals in state"})
-    st.dataframe(theme.display(t.sort_values("Share above 1.0", ascending=False)), hide_index=True, use_container_width=True)
+    st.dataframe(theme.display(t.sort_values("Share above 1.0", ascending=False)), hide_index=True, width='stretch')

@@ -56,9 +56,9 @@ def render() -> None:
                         hovertemplate="%{y}: %{x:.2f}<extra>Median US county</extra>")
         fig.update_xaxes(range=[0, 1], title="SVI percentile rank (0 least, 1 most vulnerable)")
         fig.update_layout(legend=dict(orientation="h", y=1.12), bargap=0.45)
-        left.plotly_chart(theme.style(fig, 300), use_container_width=True)
+        left.plotly_chart(theme.style(fig, 300), width='stretch')
         tbl = [{"Indicator": n, "County (%)": h[c], "US median (%)": round(nat[c], 1)} for c, n in IND_ROWS]
-        right.dataframe(theme.display(pd.DataFrame(tbl)), hide_index=True, use_container_width=True)
+        right.dataframe(theme.display(pd.DataFrame(tbl)), hide_index=True, width='stretch')
         st.caption(f"County population {int(h['population']):,}. Source: SVI 2022, county FIPS {h['county_fips']}.")
 
     st.divider()
@@ -82,9 +82,9 @@ def render() -> None:
             fig.update_xaxes(range=[min(0.8, rep.err.min() - 0.02), max(1.2, rep.err.max() + 0.02)],
                              title="Excess readmission ratio (1.0 = as expected)")
             fig.update_layout(bargap=0.5)
-            left.plotly_chart(theme.style(fig, 300), use_container_width=True)
+            left.plotly_chart(theme.style(fig, 300), width='stretch')
         right.dataframe(theme.display(view[["Condition", "Status", "ERR", "Predicted rate (%)", "Expected rate (%)", "Discharges", "Readmissions"]]),
-                        hide_index=True, use_container_width=True)
+                        hide_index=True, width='stretch')
         st.caption(f"{len(rep)} of {len(r)} conditions reported. Conditions with too few cases show no value; they are not zero. "
                    "Discharges can be blank even when an ERR is published.")
 
@@ -98,5 +98,5 @@ def render() -> None:
         u["Period"] = u.period_start.dt.strftime("%m/%d/%Y") + " to " + u.period_end.dt.strftime("%m/%d/%Y")
         st.dataframe(theme.display(u.rename(columns={"measure_name": "Measure", "score": "Score", "compared_to_national": "Compared to national",
                                        "denominator": "Cases"})[["Measure", "Score", "Compared to national", "Cases", "Period"]]),
-                     hide_index=True, use_container_width=True)
+                     hide_index=True, width='stretch')
         st.caption("Score units differ by measure (rates in percent, EDAC in days per 100 discharges). Blank score means not available.")

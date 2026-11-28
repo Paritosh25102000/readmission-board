@@ -60,7 +60,7 @@ def render() -> None:
     fig.update_xaxes(title=f"County {SVI_CHOICES[svi]} percentile rank (higher = more vulnerable)", range=[0, 1])
     fig.update_yaxes(title="Excess readmission ratio" + (" (discharge-weighted)" if cond == ALL else ""))
     fig.update_layout(legend=dict(orientation="h", y=1.08))
-    st.plotly_chart(theme.style(fig, 500), use_container_width=True)
+    st.plotly_chart(theme.style(fig, 500), width='stretch')
 
     pear = float(np.corrcoef(x, y)[0, 1])
     st.markdown(f"**n = {len(df):,} hospitals** ({names[cond]}, min {int(min_dis)} discharges). "
