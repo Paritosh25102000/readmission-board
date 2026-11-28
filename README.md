@@ -15,7 +15,7 @@ Author: Paritosh Raikar
 - **Overview**: how many hospitals have an Excess Readmission Ratio (ERR) above 1.0 for each of the six HRRP conditions, nationally and by state (choropleth plus sortable table). Every share shows the n behind it.
 - **Hospital drilldown**: one hospital's profile (type, ownership, star rating, county), its county SVI against the median US county, its six HRRP condition results, and its unplanned-visit measures compared to national.
 - **Context**: a scatter of hospital ERR against county SVI percentile, with Pearson and Spearman correlations, filterable by state, condition and minimum discharges.
-- **Ask the data**: plain-English questions turned into SQL by an LLM (optional), or eight hand-written example questions when no key is configured.
+- **Ask the data**: plain-English questions turned into SQL by an LLM (optional), or eight hand-written example questions when no key is configured (the public deployment runs this way).
 
 ERR above 1.0 means more 30-day readmissions than expected given CMS risk adjustment. It is not the HRRP payment penalty.
 
@@ -72,7 +72,7 @@ Table and column descriptions are stored as DuckDB comments at ingest and reused
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt            # add requirements-dev.txt for pytest
+pip install -r requirements.txt            # requirements-dev.txt adds pytest; requirements-llm.txt adds the optional LLM SDKs
 python scripts/download_data.py            # skips files that exist, --force to refresh
 python scripts/ingest.py                   # builds data/readmission.duckdb
 streamlit run app/streamlit_app.py
@@ -94,7 +94,7 @@ Every query, LLM-written or canned, goes through the same path:
 
 This is defense in depth for a public-data demo, not a claim of a complete sandbox. Generated SQL can still be wrong, so check the displayed SQL.
 
-**No-key mode:** a banner says no LLM key is configured, free text is disabled, and a selectbox offers eight example questions with hand-written SQL. Free text is never matched or guessed.
+**No-key mode:** a note says the demo answers built-in example questions only, free text is disabled, and a selectbox offers eight example questions with hand-written SQL. Free text is never matched or guessed.
 
 ## LLM provider configuration
 
@@ -107,9 +107,14 @@ Environment variables or Streamlit secrets (both optional; see `.streamlit/secre
 
 Note: the LLM path has not been exercised against a live API in this repo's tests (no key was available); the guard, schema prompt builder and reply cleaning are tested.
 
-## Deploy notes (Streamlit Community Cloud)
+## Deploy on Streamlit Community Cloud
 
-Point the app at `app/streamlit_app.py`; `requirements.txt` is at the repo root and the DuckDB file is committed, so no download step is needed. To enable free-text questions, add `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`) under the app's Secrets. Without it the app runs in no-key mode. A public deployment with a key lets visitors spend your quota, so consider omitting it.
+1. Create a new app from repo `Paritosh25102000/readmission-board`, branch `main`.
+2. Main file path: `app/streamlit_app.py`.
+3. In advanced settings, choose Python 3.13.
+4. No secrets are needed. `requirements.txt` is at the repo root (exact pins) and the DuckDB file is committed, so there is no download step.
+
+The public build has no LLM key, so it answers the built-in example questions only. To use free-text questions locally, run `pip install -r requirements-llm.txt` and put `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`) in `.streamlit/secrets.toml` (git-ignored; see `.streamlit/secrets.toml.example`).
 
 ## Limitations
 

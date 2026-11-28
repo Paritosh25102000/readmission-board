@@ -1,8 +1,12 @@
+.env
+.env.*
+.streamlit/secrets.toml
 .venv/
+venv/
 __pycache__/
 *.pyc
 .pytest_cache/
-.streamlit/secrets.toml
+.DS_Store
 # Raw source files are downloadable with scripts/download_data.py
 data/raw/
 # data/readmission.duckdb is intentionally committed

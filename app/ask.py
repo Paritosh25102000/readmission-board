@@ -34,8 +34,7 @@ def render() -> None:
     theme.grain_strip(db.grain_text(("hrrp", "unplanned", "svi")))
     name, model = nl2sql.provider()
     if name is None:
-        st.info("No LLM key is configured, so free-text questions are switched off. Choose one of the example questions below; "
-                "each runs hand-written SQL through the same safety guard. Set ANTHROPIC_API_KEY or OPENAI_API_KEY to enable free text.")
+        st.info("This demo answers built-in example questions only. Each one runs hand-written SQL through the same safety guard as free text.")
         q = st.selectbox("Example question", [c[0] for c in CANNED])
         if st.button("Run example"):
             _show(dict(CANNED)[q])
