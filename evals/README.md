@@ -73,6 +73,10 @@ Each failing trial gets one category, so failures can be counted:
 | `wrong_values` | right shape, wrong numbers or entities; partial credit = share of reference columns found |
 | `timeout`, `empty_output` | as named |
 
+Known limit: when a TRUE/FALSE key comes back as labels, any one-to-one mapping is accepted, because
+code cannot know that "High SVI" means TRUE. A query that swaps the labels would pass. Catching that takes
+reading the transcript or an LLM judge. It affects one task (`mean_err_by_svi_half`).
+
 The graders are tested both ways in `tests/test_evals.py`. Correct rewrites must pass (aliases, extra
 columns, base tables instead of the view, percent shares, relabelled keys). Realistic mistakes must fail
 with the right category (NULL as zero, `HIP_KNEE`, a missing discharge filter, wrong ranking order, an
@@ -108,6 +112,11 @@ Both pass@k and pass^k use the unbiased estimator from n trials with c passes.
 - `db.connect()` crashed when called twice in one process, because DuckDB shares the instance and the
   config was already locked. It now sets the config only once and asserts it holds. The app never hit
   this because Streamlit caches one connection.
+- **The grader itself was flaky at first.** DuckDB returns the `state_summary` view's rows in varying
+  order. The grader sorted rows on values rounded to 2 decimals, so 0.6939 and 0.6863 tied, and a correct
+  answer failed about 1 run in 10. The boolean-label mapping had the same row-order assumption. Both now
+  sort on exact values and try every mapping, with regression tests. The test suite was run 40 times
+  in a row to confirm.
 - The eval calls `nl2sql.complete()`, the same prompt and code path the app uses through
   `generate_sql()`. The prompt hash is recorded in every run, so results stay tied to the prompt version.
 - The Anthropic path uses the default temperature and the OpenAI path uses 0, as in the app. Keep that in

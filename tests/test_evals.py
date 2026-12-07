@@ -201,3 +201,22 @@ def test_runner_end_to_end_with_fake_model(tmp_path, monkeypatch):
     # CI gate
     assert run_evals.main(["--provider", "replay", "--replay", str(run_dir / "transcripts.jsonl"),
                            "--out", str(tmp_path / "gate"), "--min-pass", "0.99"]) == 1
+
+
+def test_row_order_does_not_matter_for_near_equal_values():
+    """Regression: rows came back from DuckDB in varying order, and sorting on values rounded to 2 dp made
+    0.6939 and 0.6863 tie, so they were paired with each other and a correct answer failed ~10% of runs."""
+    ref = pd.DataFrame({"c": ["COPD", "HF", "AMI"], "share": [0.6939, 0.6863, 0.6970]})
+    shuffled = ref.iloc[[1, 2, 0]].reset_index(drop=True)
+    rounded = shuffled.assign(share=shuffled["share"].round(2))
+    assert compare_results(ref, shuffled)["passed"]
+    assert compare_results(ref, rounded)["passed"]
+
+
+def test_relabelled_boolean_key_in_any_row_order():
+    """Regression: the label map was read off row by row, so shuffled rows mapped 'High' to FALSE."""
+    ref = pd.DataFrame({"high_svi": [False, True], "mean_err": [0.98, 1.02]})
+    pred = pd.DataFrame({"grp": ["High SVI", "Low SVI"], "avg": [1.02, 0.98]})
+    assert compare_results(ref, pred)["passed"]
+    # Known limit: code cannot tell that 'High SVI' means TRUE, so swapped labels also pass.
+    # That error is left to transcript review (see evals/README.md, Grading).

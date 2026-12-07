@@ -80,11 +80,14 @@ def _close(a, b) -> bool:
 
 
 def _sort_key(v):
+    # Sort on exact values. Rounding here would make near-equal values (0.6939, 0.6863 -> 0.69) tie,
+    # and their order would then depend on the database's row order, which is not deterministic.
+    # Rounding a model applies to its output cannot reverse an order, so exact sorting still lines up.
     if v is None:
-        return (0, "")
+        return (0, 0.0, "")
     if _num(v):
-        return (1, round(float(v), 2))
-    return (2, str(v).casefold())
+        return (1, float(v), "")
+    return (2, 0.0, str(v).casefold())
 
 
 def _columns(df: pd.DataFrame) -> list[list]:
@@ -101,14 +104,16 @@ def _variants(ref_col: list, pred_col: list):
         if all(0 <= x <= 1 for x in ref_nums) and any(x > 1 for x in pred_nums):
             yield [None if x is None else x / 100 for x in pred_col]  # percent vs share
     if ref_nums and all(isinstance(x, bool) for x in ref_nums):
-        # boolean group key relabelled as text or 0/1: map pred labels to ref booleans if bijective
-        mapping = {}
-        for r, p in zip(ref_col, pred_col):
-            key = p.casefold() if isinstance(p, str) else p
-            if mapping.setdefault(key, r) != r:
-                return
-        if len(set(mapping.values())) == len(mapping):
-            yield [mapping.get(p.casefold() if isinstance(p, str) else p) for p in pred_col]
+        # Boolean group key relabelled as text or 0/1 ('High SVI'/'Low SVI'). Rows may be in any order,
+        # so the label mapping cannot be read off row by row: yield every one-to-one mapping and let
+        # the row alignment check in compare_results pick the one that fits.
+        key = lambda p: p.casefold() if isinstance(p, str) else p
+        labels = sorted({key(p) for p in pred_col if p is not None}, key=str)
+        values = sorted({r for r in ref_col if r is not None})
+        if len(labels) == len(values) <= 3:
+            for perm in itertools.permutations(values):
+                m = dict(zip(labels, perm))
+                yield [None if p is None else m[key(p)] for p in pred_col]
 
 
 def _multiset_close(a: list, b: list) -> bool:
@@ -139,8 +144,7 @@ def compare_results(ref: pd.DataFrame, pred: pd.DataFrame, order_matters: bool =
         for j, pc in enumerate(pred_cols):
             for variant in _variants(rc, pc):
                 if col_ok(rc, variant):
-                    cands.append((j, variant))
-                    break
+                    cands.append((j, variant))  # keep every fitting variant; row alignment decides
         candidates.append(cands)
     found = sum(1 for c in candidates if c)
     score = found / len(ref_cols) if ref_cols else 1.0
