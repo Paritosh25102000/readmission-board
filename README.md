@@ -64,8 +64,9 @@ app/db.py       read-only connection, cached queries, guarded execution, grain t
 app/sqlguard.py SQL validation (unit tested)
 app/nl2sql.py   schema text + LLM provider
 app/canned.py   eight hand-written questions
+evals/          NL-to-SQL eval suite: 43 tasks, code graders, pass@k / pass^k runner (see evals/README.md)
 app/theme.py    CSS and Plotly styling
-tests/          pytest
+tests/          pytest (guard, canned queries, eval graders)
 ```
 
 Table and column descriptions are stored as DuckDB comments at ingest and reused to build the LLM schema prompt.

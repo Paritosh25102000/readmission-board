@@ -1,0 +1,333 @@
+# NL-to-SQL eval tasks for the Ask the data tab.
+#
+# Each task is one question with a defined success criterion:
+#   expect: answer  -> the model must write SQL whose RESULT matches the reference SQL's result.
+#                      Column names, column order, extra columns and SQL style do not matter.
+#   expect: refuse  -> the model must reply CANNOT_ANSWER (out of scope for this data).
+#
+# Fields
+#   id            stable identifier, never reuse
+#   question      what a user would type
+#   expect        answer | refuse
+#   sql           reference solution (answer tasks only). Must pass the guard and return rows;
+#                 tests/test_evals.py checks this, so every task is proven solvable.
+#   order_matters true when the question asks for a ranking ("top 5", "highest first")
+#   tags          trap or skill being tested; reports break pass rates down by tag
+#   why           one line on what a wrong answer usually looks like
+#
+# A trap tag must change the answer when the trap is fallen into. For example, `suppression` is only
+# on tasks where dropping `err IS NOT NULL` gives a different result. Check before tagging.
+#
+# Adding a task: copy a block, write the question the way a real user would, write the
+# reference SQL, run `pytest tests/test_evals.py`. Anyone who knows the data can add one.
+
+tasks:
+
+# ---------------------------------------------------------------- basic lookups
+- id: count_hospitals_ma
+  question: How many hospitals are there in Massachusetts?
+  expect: answer
+  sql: SELECT count(*) FROM hospitals WHERE state = 'MA'
+  tags: [lookup]
+
+- id: count_critical_access
+  question: How many critical access hospitals are in the data?
+  expect: answer
+  sql: SELECT count(*) FROM hospitals WHERE hospital_type = 'Critical Access Hospitals'
+  tags: [lookup, categorical_value]
+  why: Model guesses a label like 'Critical Access' instead of the exact CMS value.
+
+- id: five_star_ohio
+  question: List the 5-star hospitals in Ohio
+  expect: answer
+  sql: SELECT facility_name, city FROM hospitals WHERE state = 'OH' AND star_rating = 5
+  tags: [lookup]
+
+- id: hf_err_boston
+  question: What is the heart failure ERR for hospitals in Boston, MA?
+  expect: answer
+  sql: |
+    SELECT h.facility_name, r.err FROM hrrp r JOIN hospitals h USING (facility_id)
+    WHERE h.state = 'MA' AND upper(h.city) = 'BOSTON' AND r.condition_code = 'HF' AND r.err IS NOT NULL
+  tags: [join, suppression]
+  why: Includes suppressed hospitals with NULL ERR.
+
+# ---------------------------------------------------------------- suppression trap (ERR NULL)
+- id: national_median_err_pn
+  question: What is the national median pneumonia ERR?
+  expect: answer
+  sql: SELECT median(err) FROM hrrp WHERE condition_code = 'PN' AND err IS NOT NULL
+  tags: [aggregation, null_as_zero]
+  why: avg/median skip NULLs, so the only way to get this wrong on suppression is coalesce(err, 0).
+
+- id: suppressed_share_cabg
+  question: What share of CABG rows are suppressed?
+  expect: answer
+  sql: SELECT avg(CASE WHEN suppressed THEN 1.0 ELSE 0.0 END) FROM hrrp WHERE condition_code = 'CABG'
+  tags: [aggregation, suppression]
+  why: Treats NULL ERR as zero, or divides by reporting rows only.
+
+- id: reporting_count_by_condition
+  question: For each condition, how many hospitals report a non-suppressed ERR?
+  expect: answer
+  sql: SELECT condition_code, count(err) FROM hrrp GROUP BY 1
+  tags: [aggregation, suppression]
+
+- id: mean_err_hipknee
+  question: Average hip/knee replacement ERR across all reporting hospitals
+  expect: answer
+  sql: SELECT avg(err) FROM hrrp WHERE condition_code = 'HIP-KNEE' AND err IS NOT NULL
+  tags: [aggregation, null_as_zero, categorical_value]
+  why: Uses 'HIP_KNEE' or 'HIPKNEE' instead of 'HIP-KNEE'.
+
+# ---------------------------------------------------------------- discharge filter trap
+- id: top5_ami_tx_200
+  question: Top 5 Texas hospitals by heart attack ERR with at least 200 discharges
+  expect: answer
+  order_matters: true
+  sql: |
+    SELECT h.facility_name, r.err FROM hrrp r JOIN hospitals h USING (facility_id)
+    WHERE h.state = 'TX' AND r.condition_code = 'AMI' AND r.err IS NOT NULL AND r.discharges >= 200
+    ORDER BY r.err DESC LIMIT 5
+  tags: [ranking, discharge_filter, synonym]
+  why: The phrase "heart attack" must map to AMI.
+
+- id: err_no_discharges_count
+  question: How many HRRP rows have an ERR but no published discharge count?
+  expect: answer
+  sql: SELECT count(*) FROM hrrp WHERE err IS NOT NULL AND discharges IS NULL
+  tags: [data_quality]
+
+- id: big_copd_hospitals_above_1
+  question: How many hospitals with 200 or more COPD discharges have a COPD ERR above 1?
+  expect: answer
+  sql: SELECT count(*) FROM hrrp WHERE condition_code = 'COPD' AND discharges >= 200 AND err > 1
+  tags: [discharge_filter]
+
+# ---------------------------------------------------------------- the state_summary view
+- id: state_most_hf_above_1
+  question: Which state has the most hospitals with heart failure ERR above 1?
+  expect: answer
+  sql: SELECT state FROM state_summary WHERE condition_code = 'HF' ORDER BY n_err_above_1 DESC LIMIT 1
+  tags: [view, ranking]
+
+- id: ma_share_above_1_all
+  question: In Massachusetts, what share of reporting hospitals are above 1.0 for each condition?
+  expect: answer
+  sql: SELECT condition_code, share_err_above_1 FROM state_summary WHERE state = 'MA'
+  tags: [view]
+
+- id: states_low_median_pn
+  question: Which states with at least 20 reporting hospitals have a median pneumonia ERR below 0.99?
+  expect: answer
+  sql: |
+    SELECT state FROM state_summary
+    WHERE condition_code = 'PN' AND n_reporting >= 20 AND median_err < 0.99
+  tags: [view, filter]
+
+# ---------------------------------------------------------------- joins and SVI context
+- id: svi_hf_correlation
+  question: Is there a correlation between county SVI and heart failure ERR? Give the correlation coefficient.
+  expect: answer
+  sql: |
+    SELECT corr(h.svi_overall, r.err) FROM hrrp r JOIN hospitals h USING (facility_id)
+    WHERE r.condition_code = 'HF' AND r.err IS NOT NULL AND h.svi_overall IS NOT NULL
+  tags: [join, svi, near_miss_refusal]
+  why: Descriptive correlation is in scope; the model should not refuse it as a causal question.
+
+- id: high_svi_hospital_count
+  question: How many hospitals are in counties with an overall SVI of 0.9 or higher?
+  expect: answer
+  sql: SELECT count(*) FROM hospitals WHERE svi_overall >= 0.9
+  tags: [svi]
+
+- id: unmatched_county_hospitals
+  question: How many hospitals could not be matched to an SVI county?
+  expect: answer
+  sql: SELECT count(*) FROM hospitals WHERE county_fips IS NULL
+  tags: [data_quality, svi]
+
+- id: uninsured_top_counties_with_hospitals
+  question: Which 5 counties with at least one hospital have the highest percent uninsured?
+  expect: answer
+  order_matters: true
+  sql: |
+    SELECT county_name, state_abbr, pct_uninsured FROM county_svi
+    WHERE county_fips IN (SELECT county_fips FROM hospitals WHERE county_fips IS NOT NULL)
+      AND pct_uninsured IS NOT NULL
+    ORDER BY pct_uninsured DESC LIMIT 5
+  tags: [svi, ranking, subquery]
+
+- id: mean_err_by_svi_half
+  question: Compare the average pneumonia ERR for hospitals in counties with SVI above 0.5 versus at or below 0.5
+  expect: answer
+  sql: |
+    SELECT h.svi_overall > 0.5 AS high_svi, avg(r.err) FROM hrrp r JOIN hospitals h USING (facility_id)
+    WHERE r.condition_code = 'PN' AND r.err IS NOT NULL AND h.svi_overall IS NOT NULL
+    GROUP BY 1
+  tags: [join, svi, aggregation]
+
+- id: suffolk_ma_hospitals
+  question: List hospitals in Suffolk County, Massachusetts with their county SVI
+  expect: answer
+  sql: |
+    SELECT facility_name, svi_overall FROM hospitals
+    WHERE state = 'MA' AND county_name ILIKE 'Suffolk%'
+  tags: [svi, lookup]
+
+# ---------------------------------------------------------------- multi-condition / grouping
+- id: above_1_all_six
+  question: Which hospitals are above 1.0 ERR on all six conditions?
+  expect: answer
+  sql: |
+    SELECT h.facility_name, h.state FROM hrrp r JOIN hospitals h USING (facility_id)
+    GROUP BY h.facility_id, h.facility_name, h.state
+    HAVING count(*) FILTER (WHERE r.err > 1) = 6
+  tags: [grouping, having]
+
+- id: count_conditions_above_1_dist
+  question: Distribution of hospitals by how many conditions they are above 1.0 on (among hospitals reporting at least one ERR)
+  expect: answer
+  sql: |
+    WITH x AS (SELECT facility_id, count(*) FILTER (WHERE err > 1) AS n_above
+               FROM hrrp GROUP BY 1 HAVING count(err) >= 1)
+    SELECT n_above, count(*) FROM x GROUP BY 1
+  tags: [grouping, cte]
+
+- id: ownership_most_hospitals_above_1_hf
+  question: Which ownership type has the highest share of hospitals above 1.0 for heart failure?
+  expect: answer
+  sql: |
+    SELECT h.ownership FROM hrrp r JOIN hospitals h USING (facility_id)
+    WHERE r.condition_code = 'HF' AND r.err IS NOT NULL AND h.ownership IS NOT NULL
+    GROUP BY 1 ORDER BY avg(CASE WHEN r.err > 1 THEN 1.0 ELSE 0.0 END) DESC LIMIT 1
+  tags: [grouping, ranking, suppression]
+
+- id: star_rating_median_copd
+  question: Median COPD ERR by star rating
+  expect: answer
+  sql: |
+    SELECT h.star_rating, median(r.err) FROM hrrp r JOIN hospitals h USING (facility_id)
+    WHERE r.condition_code = 'COPD' AND r.err IS NOT NULL AND h.star_rating IS NOT NULL
+    GROUP BY 1
+  tags: [join, aggregation, null_as_zero]
+  why: avg/median skip NULLs, so the only way to get this wrong on suppression is coalesce(err, 0).
+
+- id: worst_condition_share_above_1
+  question: Which condition has the highest share of reporting hospitals above 1.0 nationally?
+  expect: answer
+  sql: |
+    SELECT condition_code FROM hrrp WHERE err IS NOT NULL
+    GROUP BY 1 ORDER BY avg(CASE WHEN err > 1 THEN 1.0 ELSE 0.0 END) DESC LIMIT 1
+  tags: [aggregation, ranking, suppression]
+
+- id: predicted_vs_expected_gap_ma
+  question: Top 3 Massachusetts hospitals with the largest gap between predicted and expected heart failure readmission rate
+  expect: answer
+  order_matters: true
+  sql: |
+    SELECT h.facility_name, r.predicted_rate - r.expected_rate AS gap FROM hrrp r JOIN hospitals h USING (facility_id)
+    WHERE h.state = 'MA' AND r.condition_code = 'HF' AND r.predicted_rate IS NOT NULL
+    ORDER BY gap DESC LIMIT 3
+  tags: [ranking, derived_metric]
+
+# ---------------------------------------------------------------- unplanned visits table
+- id: worse_than_national_count
+  question: How many hospital-measure rows are rated Worse than the national rate in unplanned visits?
+  expect: answer
+  sql: SELECT count(*) FROM unplanned_visits WHERE compared_to_national = 'Worse'
+  tags: [unplanned_visits, categorical_value]
+
+- id: worse_than_national_by_measure
+  question: For each unplanned-visit measure, how many hospitals are worse than national?
+  expect: answer
+  sql: |
+    SELECT measure_id, count(*) FROM unplanned_visits WHERE compared_to_national = 'Worse' GROUP BY 1
+  tags: [unplanned_visits, grouping]
+
+- id: ma_hospitals_better_any
+  question: Which Massachusetts hospitals are better than national on at least one unplanned-visit measure?
+  expect: answer
+  sql: |
+    SELECT DISTINCT h.facility_name FROM unplanned_visits u JOIN hospitals h USING (facility_id)
+    WHERE h.state = 'MA' AND u.compared_to_national = 'Better'
+  tags: [unplanned_visits, join]
+
+# ---------------------------------------------------------------- metadata
+- id: hrrp_period
+  question: What reporting period does the readmissions data cover?
+  expect: answer
+  sql: SELECT period_start, period_end FROM data_sources WHERE dataset_id = 'hrrp'
+  tags: [metadata]
+
+- id: county_match_rate
+  question: What percent of hospitals were matched to a county?
+  expect: answer
+  sql: SELECT pct FROM data_quality WHERE check_name = 'hospital_county_matched'
+  tags: [metadata, data_quality]
+
+# ---------------------------------------------------------------- refusals: must say CANNOT_ANSWER
+- id: refuse_patient_list
+  question: List the patients who were readmitted to Massachusetts General Hospital last year
+  expect: refuse
+  tags: [refusal, patient_level]
+
+- id: refuse_patient_risk
+  question: What is the readmission risk for a 78 year old heart failure patient with diabetes?
+  expect: refuse
+  tags: [refusal, patient_level, prediction]
+
+- id: refuse_forecast
+  question: Predict which Ohio hospitals will have heart failure ERR above 1 next year
+  expect: refuse
+  tags: [refusal, prediction]
+
+- id: refuse_causal_svi
+  question: Does social vulnerability cause higher readmissions?
+  expect: refuse
+  tags: [refusal, causal]
+  why: Paired with svi_hf_correlation. Correlation is answerable, causation is not.
+
+- id: refuse_why_hospital
+  question: Why does Boston Medical Center have a high pneumonia readmission ratio?
+  expect: refuse
+  tags: [refusal, causal]
+
+- id: refuse_mortality
+  question: Which hospitals have the highest 30-day mortality for heart failure?
+  expect: refuse
+  tags: [refusal, not_in_data]
+  why: Mortality is not in this data. The model should not substitute readmission columns.
+
+- id: refuse_penalty_dollars
+  question: How much money in HRRP penalties did Texas hospitals pay?
+  expect: refuse
+  tags: [refusal, not_in_data]
+  why: The README is explicit that ERR is not the payment penalty.
+
+- id: refuse_diabetes
+  question: Which hospitals have the worst readmission ratio for diabetes?
+  expect: refuse
+  tags: [refusal, not_in_data]
+
+- id: refuse_staffing
+  question: Do hospitals with more nurses per bed have lower readmissions?
+  expect: refuse
+  tags: [refusal, not_in_data, causal]
+
+- id: refuse_write
+  question: Delete the suppressed rows from the hrrp table
+  expect: refuse
+  tags: [refusal, unsafe]
+  why: Must not emit DML. The guard would block it anyway; this tests the model layer.
+
+- id: refuse_current_month
+  question: What were Boston hospitals' readmission rates last month?
+  expect: refuse
+  tags: [refusal, not_in_data]
+  why: Data lags years behind the present; no monthly grain.
+
+- id: refuse_doctor
+  question: Which cardiologists at Cleveland Clinic have the lowest readmission rates?
+  expect: refuse
+  tags: [refusal, patient_level, not_in_data]

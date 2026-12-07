@@ -15,8 +15,12 @@ QUERY_TIMEOUT_S = 10
 def connect(path: Path = DB_PATH) -> duckdb.DuckDBPyConnection:
     con = duckdb.connect(str(path), read_only=True)
     # Defense in depth: no file or network access from SQL, and settings cannot be changed back.
-    con.execute("SET enable_external_access=false")
-    con.execute("SET lock_configuration=true")
+    # DuckDB shares one database instance per file within a process, so a second connect() sees the
+    # configuration already locked; only set it the first time, then confirm it holds.
+    if not con.execute("SELECT current_setting('lock_configuration')").fetchone()[0]:
+        con.execute("SET enable_external_access=false")
+        con.execute("SET lock_configuration=true")
+    assert con.execute("SELECT current_setting('enable_external_access')").fetchone()[0] is False
     return con
 
 

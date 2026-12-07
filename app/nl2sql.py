@@ -76,19 +76,38 @@ def provider() -> tuple[str | None, str | None]:
     return None, None
 
 
-def generate_sql(question: str, schema: str) -> str:
-    name, model = provider()
-    prompt = f"Schema:\n{schema}\n\n{FEW_SHOT}\nQ: {question}\nSQL:"
+def build_prompt(question: str, schema: str) -> str:
+    return f"Schema:\n{schema}\n\n{FEW_SHOT}\nQ: {question}\nSQL:"
+
+
+def complete(question: str, schema: str, name: str | None = None, model: str | None = None) -> dict:
+    """One model call with the production prompt. Returns raw text, cleaned SQL and token usage.
+
+    The app uses generate_sql(); the eval harness (evals/run_evals.py) calls this directly so it
+    measures exactly what users get, and can override provider/model to compare models.
+    """
+    if name is None:
+        name, default_model = provider()
+        model = model or default_model
+    prompt = build_prompt(question, schema)
     if name == "anthropic":
         import anthropic
         client = anthropic.Anthropic(api_key=_secret("ANTHROPIC_API_KEY"))
-        msg = client.messages.create(model=model, max_tokens=1000, system=SYSTEM,
+        msg = client.messages.create(model=model or "claude-sonnet-5-5", max_tokens=1000, system=SYSTEM,
                                      messages=[{"role": "user", "content": prompt}])
-        return clean_sql("".join(b.text for b in msg.content if b.type == "text"))
-    if name == "openai":
+        raw = "".join(b.text for b in msg.content if b.type == "text")
+        usage = (msg.usage.input_tokens, msg.usage.output_tokens)
+    elif name == "openai":
         import openai
         client = openai.OpenAI(api_key=_secret("OPENAI_API_KEY"))
-        resp = client.chat.completions.create(model=model, temperature=0, messages=[
+        resp = client.chat.completions.create(model=model or "gpt-4o-mini", temperature=0, messages=[
             {"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}])
-        return clean_sql(resp.choices[0].message.content or "")
-    raise RuntimeError("No LLM key configured.")
+        raw = resp.choices[0].message.content or ""
+        usage = (resp.usage.prompt_tokens, resp.usage.completion_tokens) if resp.usage else (None, None)
+    else:
+        raise RuntimeError("No LLM key configured.")
+    return {"raw": raw, "sql": clean_sql(raw), "input_tokens": usage[0], "output_tokens": usage[1]}
+
+
+def generate_sql(question: str, schema: str) -> str:
+    return complete(question, schema)["sql"]
